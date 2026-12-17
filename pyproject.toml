@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dealer-lead"
+version = "0.1.0"
+description = "Deterministic zero-LLM CLI tool that navigates a dealership homepage to a new vehicle VDP and submits a test inquiry."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "playwright>=1.45.0",
+    "pydantic>=2.0.0",
+    "rich>=13.0.0",
+    "typer>=0.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+dealer-lead = "dealer_lead.cli:app"
+
+[tool.setuptools.packages.find]
+include = ["dealer_lead*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
