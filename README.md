@@ -1,106 +1,112 @@
 # dealer-lead
 
-A deterministic, **zero-LLM** CLI tool built with Python and Playwright that accepts any car dealership homepage URL, automatically navigates to its new vehicle inventory, opens a new vehicle details page (VDP), submits a test inquiry as **Test Lead**, and reports whether the site confirmed the submission.
+`dealer-lead` is a Python command-line tool for testing new-vehicle inquiry forms. Give it a dealership homepage and it uses Playwright to find the new inventory, choose one vehicle, open its vehicle details page (VDP), and fill an inquiry. It reports what the website showed after submission. All decisions use rules over page content, links, and browser responses. No language model or API key is required.
 
-## Why Zero LLM Calls?
+**Both commands submit by default.** Use only sites and contact details you have permission to test. Start with the local demo below. On a live site, `--dry-run` skips the final submit click, but the browser still interacts with the site, may accept cookies or check consent boxes, and enters contact data that page scripts can read.
 
-The entire pipeline uses deterministic DOM/URL scoring, Shadow DOM and iframe traversal, state-aware modal/overlay handling, and network/DOM confirmation verification. There are **zero LLM or external AI API calls**, keeping execution fast, predictable, offline-testable, and free of API keys or token costs.
+See the [project explanation](PROJECT_EXPLANATION.md) for a worked example, source map, scoring rules, and a guide to diagnosing failures.
 
-## How It Works
+## Install and verify
 
-1. **Homepage -> New Inventory (`dealer_lead/pipeline/homepage.py`)**
-   - Launches Chrome/Chromium via Playwright, detects anti-bot/WAF challenge pages, and dismisses cookie banners and promotional popups.
-   - Scores navigation and page links (including expanding hover/click dropdown menus) to locate the new vehicle inventory listing while excluding used/CPO, service, finance, and specials links. Falls back to standard dealership inventory paths when menus are JS-only.
-   - Waits for client-rendered SPAs (e.g., React/Algolia/SmartPath) to populate vehicle cards before validating the page.
+Use **Python 3.11 or newer**. Run the commands from the directory containing [pyproject.toml](pyproject.toml).
 
-2. **New Inventory -> Vehicle Details Page (`dealer_lead/pipeline/inventory.py`)**
-   - Scores visible vehicle links using VINs, year/make/model titles, prices, and VDP URL structures while filtering out SRP action triggers (payment calculators, trade-in, Carfax, pagination).
-   - Automatically traverses intermediate model-showcase pages (such as Toyota SmartPath or model-filter hubs) to reach an individual vehicle's VDP.
+**Windows PowerShell**
 
-3. **VDP Inquiry Submission & Verification (`dealer_lead/pipeline/vdp_form.py`)**
-   - Scans the main document, accessible `<iframe>`s, and open Shadow DOMs for an inline vehicle lead form (ignoring search bars, login forms, newsletter footers, and credit applications).
-   - If no inline form is present, clicks prioritized VDP inquiry CTAs (`Check Availability`, `Confirm Availability`, `Get Today's Price`, `Get More Information`, `I'm Interested`, `Request More Info`, `Schedule Test Drive`) and polls for the opened modal or form.
-   - Fills contact fields (`Test` / `Lead` / `Test Lead`, email, phone, ZIP, comments, required `<select>` options, and required consent/TCPA checkboxes—including dynamically revealed TCPA checkboxes on retry—while skipping hidden honeypot inputs).
-   - Monitors HTTP `POST`/`PUT` responses, URL redirects, DOM confirmation banners, and validation/rejection error messages to classify the outcome honestly as `confirmed`, `unconfirmed_submitted`, or `failed`.
-
-## Setup
-
-Requires Python 3.11+ and Playwright browsers (uses locally installed Google Chrome / Microsoft Edge when available for better compatibility with dealership WAFs, falling back to Playwright Chromium).
-
-```bash
-git clone <your-repo-url>
-cd dealer-lead
-python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
-
-pip install -e ".[dev]"
-playwright install chromium
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
 ```
 
-## Usage
+Replace `-3.12` with your installed Python version if needed.
 
-### Single dealership URL
+**macOS or Linux**
 
-```bash
-dealer-lead submit https://www.seattlehyundai.com -v
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
 ```
 
-### Batch file of dealership URLs
+**In the activated environment**
 
-Create a `urls.txt` file with one homepage URL per line:
-
-```bash
-dealer-lead batch urls.txt -v --output-json results.json --screenshots-dir screenshots/
+```sh
+python -m pip install -e ".[dev]"
+python -m playwright install chromium
+dealer-lead --help
+python -m pytest -v
 ```
 
-### Useful options
+The browser launcher tries Google Chrome, Microsoft Edge, then Playwright Chromium. The six tests use a real headless browser against local HTTP fixtures. The `dev` extra provides pytest, which the demo also uses. For CLI use alone, install with `python -m pip install -e .`.
 
-- `--dry-run`: Navigate to the VDP and fill the inquiry form without clicking Submit.
-- `--headed`: Show the browser window during execution.
-- `--first-name`, `--last-name`, `--email`, `--phone`, `--zip-code`, `--comments`: Override default test contact details (defaults to `Test Lead`, `testlead.qa@mailinator.com`, `3125550199`, `60601`).
-- `--timeout-ms`: Page navigation timeout in milliseconds (default `25000`).
-- `--screenshots-dir`: Save final state screenshots per site.
-- `--output-json`: Export structured `SubmissionResult` JSON traces.
+## Try the CLI locally
 
-## What Was Tested
+The repository includes a simulated dealership called Metro Toyota. In the first terminal, start its test server. Leave it running while you try the commands below.
 
-### 1. Local Multi-Archetype Integration Suite (`pytest`)
-All 6 end-to-end tests in [tests/test_pipeline_mock_sites.py](tests/test_pipeline_mock_sites.py) pass against local HTTP test servers simulating diverse dealership architectures:
-- Dropdown navigation + inline AJAX form + cookie banner + hidden honeypot (`Dealer.com`-style) -> `confirmed`
-- Delayed JS SRP + CTA modal + required checkbox validation retry + thank-you redirect (`DealerOn`-style) -> `confirmed`
-- Intermediate model-showcase hop + `<iframe>` lead form with full-name and `<select>` fields -> `confirmed`
-- Visible interactive CAPTCHA challenge -> honestly reported as `failed` (`captcha_blocked`)
-- SPA `<div>`-based modal without `<form>` tag + `type="tel"` ZIP field + background widget collision guard -> `confirmed`
-- External submit button outside `<form>` (`DealerInspire` `replaced-submit-btn` pattern) + `/confirm` redirect showing a server rejection banner -> honestly reported as `failed` (`validation_error`)
-
-Run the test suite with:
-
-```bash
-pytest
+```sh
+python -c "from http.server import ThreadingHTTPServer; from tests.conftest import DEALERCOM_PAGES, _make_handler; ThreadingHTTPServer(('127.0.0.1', 8765), _make_handler(DEALERCOM_PAGES)).serve_forever()"
 ```
 
-### 2. Live Dealership Verification (10 Real US Dealerships)
-Tested live end-to-end (zero manual steps after entering each homepage URL) across 10 diverse US dealerships spanning multiple OEMs and platforms (**8/10 confirmed**):
+In a second terminal, open the same directory, activate the same environment, and run a preview.
 
-| # | Dealership Homepage | Platform / Flow Observed | Outcome | Confirmation Evidence |
-|---|---|---|---|---|
-| 1 | `https://www.seattlehyundai.com` | Dealer.com (modal CTA) | **Confirmed** | Modal confirmation text + `HTTP 200 POST /form/confirm.htm` |
-| 2 | `https://www.kianorthaustin.com` | Dealer.com (modal CTA) | **Confirmed** | Modal confirmation text + `HTTP 200 POST /form/confirm.htm` |
-| 3 | `https://www.friendlychevy.com` | Dealer.com (`Get Today's Price`) | **Confirmed** | Modal confirmation text + `HTTP 200 POST /form/confirm.htm` |
-| 4 | `https://www.edvoyleskiachamblee.com` | DealerInspire (`Check Availability`) | **Confirmed** | Redirect to `/thank-you-for-your-interest/` + confirmation text |
-| 5 | `https://www.bmwofaustin.com` | DealerInspire (`I'm Interested`) | **Confirmed** | Redirect to thank-you page + `HTTP 202 POST /leads/submit` |
-| 6 | `https://www.austinsubaru.com` | DealerInspire (`Message Us`) | **Confirmed** | Redirect to `/thank-you-for-your-inquiry/` + confirmation text |
-| 7 | `https://www.burientoyota.com` | WordPress / DealerAlchemist (inline) | **Confirmed** | Inline confirmation text + `HTTP 200 POST /wp-admin/admin-ajax.php` |
-| 8 | `https://www.fieldsbmwnorthfield.com` | Dealer.com (`Request More Info` + dynamic TCPA retry) | **Confirmed** | Modal confirmation text + `HTTP 200 POST /contact-form-confirm.htm` |
-| 9 | `https://www.group1toyotanorthaustin.com` | Cloudflare Turnstile interstitial | **Failed** | `bot_blocked` (`just a moment...`) on homepage |
-| 10 | `https://www.bobrohrmanschaumburgford.com` | DealerOn (`Confirm Availability`) | **Failed** | `submit_error` (`HTTP 400 POST /api/lead/save/...`) |
+```sh
+dealer-lead submit http://127.0.0.1:8765 --dry-run -v --output-json artifacts/preview.json
+```
 
-## Known Limitations
+Look for **2026 Toyota Camry SE** and `Dry-run mode: form filled without clicking submit`. The status is `unconfirmed_submitted` and `confirmed` is `false`. That is the expected preview result.
 
-- **Hard Anti-Bot / CAPTCHA Walls**: Sites protected by Cloudflare interactive Turnstile challenges, visible reCAPTCHA v2/hCaptcha puzzles, or strict IP/TLS WAF blocks are intentionally reported as `bot_blocked` or `captcha_blocked` rather than attempting to bypass security controls.
-- **Strict Backend Contact Validation**: Some dealership backends reject synthetic `555` exchange numbers (via `libphonenumber` checks) or disposable email domains (note: `@example.com` is blocked by several Cox/Dealer.com CRMs due to RFC 7505 null-MX checks, which is why the default test email uses `testlead.qa@mailinator.com`; you can override `--email` and `--phone` on the CLI).
-- **Conversational-Only / Digital-Retailing-Only VDPs**: A small subset of dealerships replace standard HTML lead forms on VDPs with multi-turn AI chat widgets or gated digital-retailing payment flows without a traditional form.
-- **Cross-Origin Third-Party Iframes**: Forms hosted inside restricted cross-origin iframes that block script access cannot be inspected via DOM evaluation.
+To exercise the final click against the **local mock site**, run the following command.
+
+```sh
+dealer-lead submit http://127.0.0.1:8765 -v --output-json artifacts/result.json --screenshots-dir screenshots
+```
+
+The mock site returns HTTP 200 from `/api/lead` and displays a thank-you message. The expected status is `confirmed`.
+
+### Run a batch
+
+With the same server running, save this example as `urls.txt` in UTF-8.
+
+```text
+# Start from the homepage
+http://127.0.0.1:8765
+
+# Start from the new inventory page
+http://127.0.0.1:8765/new-inventory/index.htm
+```
+
+```sh
+dealer-lead batch urls.txt --dry-run -v --output-json artifacts/batch.json
+```
+
+The CLI processes lines in order, skips blanks and lines starting with `#`, and starts a fresh browser for each URL. Duplicate entries run again. Expect two unconfirmed previews and zero failures. Stop the mock server with **Ctrl+C** in the first terminal.
+
+For an authorized site, replace the local URL with its full homepage URL. Use `--headed --dry-run -v` to inspect the selected vehicle and form before allowing submission. A validation retry can check **all visible unchecked boxes** in the selected form, including optional ones.
+
+## Command reference
+
+Both `dealer-lead submit URL` and `dealer-lead batch FILE` accept the following options unless indicated.
+
+| Option | Behavior or default |
+| --- | --- |
+| `--dry-run` | Fill the selected form and skip the final submit click. |
+| `--headed` | Show the browser. Runs headless by default. |
+| `-v`, `--verbose` | Print each stage, duration, and outcome. |
+| `--timeout-ms` | Navigation timeout in milliseconds. Defaults to `25000` per navigation. |
+| `--output-json PATH` | Write a result object for `submit` or an ordered array for `batch`. Replaces an existing file. |
+| `--screenshots-dir DIR` | Try to save a final viewport PNG per site. Early load failures may have no image. |
+| `--first-name`, `--last-name` | Default to `Test` and `Lead`. |
+| `--email`, `--phone`, `--zip-code` | Default to `testlead.qa@mailinator.com`, `3125550199`, and `60601`. |
+| `--comments` | `submit` only. Overrides the [default availability and pricing message](dealer_lead/models.py). |
+
+**Keep outputs private.** JSON traces can contain names, email addresses, phone numbers, ZIP codes, and URLs. Screenshots can show form values. The repository ignores `artifacts/` and `screenshots/`.
+
+## Interpret the result
+
+| JSON `status` | What it means |
+| --- | --- |
+| `confirmed` | The browser observed confirmation text, a qualifying redirect, or a closed form with a successful response. Delivery to the dealership's customer system remains unverified. |
+| `unconfirmed_submitted` | A preview reached the fill step, or the evidence after a click was inconclusive. Check `confirmation_evidence` before retrying to avoid duplicate inquiries. |
+| `failed` | A step failed or the site rejected the request. Inspect `failure_reason`, `errors`, and the last entry in `steps`. |
+
+For a completed `submit` run, exit code `1` means `failed` and `0` covers both other statuses. **A completed batch can exit with `0` even if sites failed.** Check each JSON result. A file with no usable URLs exits with `1`.
+
+If a run stops early, use the [failure guide](PROJECT_EXPLANATION.md#diagnosing-a-run). For browser launch errors, run `python -m playwright install chromium` in the active environment. If the shell cannot find `dealer-lead`, try `python -m dealer_lead.cli --help`.
